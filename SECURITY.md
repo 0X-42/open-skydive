@@ -14,7 +14,7 @@
 
 处理敏感内容前请关闭会话，并检查每项服务的配置。**Dry-run** 只限制输入操作，仍可能调用模型。
 
-应用将手动保存的密钥放在 macOS 登录钥匙串中。任务历史保存在 `~/Library/Application Support/OpenSkydive/history.json`，命令行运行日志默认在 `runs/` 下。分享截图或日志前请检查指令、输入内容和模型回复。
+应用将手动保存的密钥放在 macOS 登录钥匙串中。任务历史保存在 `~/Library/Application Support/OpenSkydive/history.json`，应用读不全的历史文件会改名为 `history-backup-*.json` 留在同一目录。命令行运行日志默认在 `runs/` 下。分享截图或日志前请检查指令、输入内容和模型回复。
 
 ## 报告问题
 

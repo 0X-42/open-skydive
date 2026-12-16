@@ -4,33 +4,6 @@ import Combine
 import OpenSkydiveClient
 import OpenSkydiveCore
 
-/// One executed line and its six clocks (ms), for the popover and History.
-struct Step: Identifiable, Codable, Equatable {
-    enum Status: String, Codable { case done, active, waiting, todo, failed }
-    var id: String  // cmd_id
-    var line: String
-    var text: String  // plain words: "Typed \"Jev\""
-    var status: Status
-    var ok = true
-    var via = ""
-    var see: Double?, send: Double?, think: Double?, act: Double?, app: Double?, check: Double?
-    var waitedMs: Double?  // confirmation wait inside Act
-    var totalMs: Double { [see, send, think, act, app, check].compactMap { $0 }.reduce(0, +) }
-}
-
-struct TaskRecord: Identifiable, Codable, Equatable {
-    var id: String
-    var title: String
-    var state: String  // active | queued | done | stopped
-    var started: Date
-    var ended: Date?
-    var mode: String
-    var notes: [String] = []
-    var steps: [Step] = []
-    var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
-    var landed: Bool { state == "done" }
-}
-
 enum ConnectionStatus: Equatable { case off, connecting, connected, unreachable(String) }
 
 /// App-wide state. Settings persist in UserDefaults, history in Application
@@ -69,6 +42,7 @@ final class AppState: ObservableObject {
     let defaults = UserDefaults.standard
     /// API keys: saved in the login Keychain, handed to the brain the app starts.
     let keys = KeyVault(store: KeychainSecrets())
+    let history = HistoryStore()
     let overlay = OverlayController()
     let brain = BrainProcess()
     var pendingText: [String] = []
@@ -93,7 +67,7 @@ final class AppState: ObservableObject {
         trust = TrustSettings(defaults: d)
         onboarded = d.bool(forKey: "onboarded")
         liveProvider = LiveProviders.forApp(d.string(forKey: "liveProvider"))
-        if sampleProvider == nil { tasks = HistoryStore.load() }
+        if sampleProvider == nil { tasks = history.load() }
         settings.apply(to: overlay)
         trust.apply(to: session, pointer: overlay.model)
     }
@@ -177,6 +151,7 @@ final class AppState: ObservableObject {
         cfg.speakLive = true
         trust.configure(&cfg)
         let s = ClientSession(config: cfg, overlay: overlay)
+        let key = UUID().uuidString  // 服务端每次会话都从 1 开始给任务编号，靠它区分
         s.events.connected = { [weak self, weak s] created in
             guard let self, let s, self.session === s else { return }
             self.status = .connected
@@ -197,9 +172,9 @@ final class AppState: ObservableObject {
         observeTrust(s)
         s.events.say = { [weak self] text in self?.demoSaid = text }
         s.events.label = { [weak self] l in self?.label = BuddyState(label: l.label) }
-        s.events.task = { [weak self] t in self?.taskUpdated(t) }
-        s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out) }
-        s.events.clock = { [weak self] c in self?.clock(c) }
+        s.events.task = { [weak self] t in self?.taskUpdated(t, session: key) }
+        s.events.commandDone = { [weak self] c, out in self?.commandDone(c, out, session: key) }
+        s.events.clock = { [weak self] c in self?.clock(c, session: key) }
         s.events.log = { NSLog("OpenSkydive: %@", $0) }
         status = .connecting
         session = s
@@ -241,11 +216,11 @@ final class AppState: ObservableObject {
     }
 
     /// Called from task updates; finishes the demo and returns to the chosen mode.
-    func demoProgress(_ t: TaskUpdated) {
+    func demoProgress(_ t: TaskUpdated, session key: String) {
         guard demo == .running else { return }
         if demoTaskID == nil { demoTaskID = t.task_id }
         guard t.task_id == demoTaskID, t.state == "done" || t.state == "stopped" else { return }
-        let planned = tasks.first { $0.id == t.task_id }?.steps.count ?? 0
+        let planned = tasks.record(t.task_id, session: key)?.steps.count ?? 0
         demo = t.state == "done" ? .done(planned: planned, said: demoSaid)
             : .failed(t.notes?.last ?? "The dry run stopped before it finished.")
         forcedMode = nil
@@ -322,77 +297,22 @@ final class AppState: ObservableObject {
         overlay.model.set(state: .thinking)
     }
 
-    // MARK: - Task bookkeeping
+    // MARK: - Task bookkeeping（规则和测试在 OpenSkydiveClient 的 TaskHistory）
 
-    func taskUpdated(_ t: TaskUpdated) {
-        if let i = tasks.firstIndex(where: { $0.id == t.task_id }) {
-            tasks[i].state = t.state
-            tasks[i].title = t.title
-            if let n = t.notes { tasks[i].notes = n }
-            if t.state == "done" || t.state == "stopped" { tasks[i].ended = tasks[i].ended ?? Date() }
-        } else {
-            tasks.insert(TaskRecord(id: t.task_id, title: t.title, state: t.state, started: Date(), mode: settings.effectiveMode(forced: forcedMode).rawValue, notes: t.notes ?? []), at: 0)
-        }
-        HistoryStore.save(tasks)
-        demoProgress(t)
+    func taskUpdated(_ t: TaskUpdated, session key: String) {
+        tasks.update(t, session: key, mode: settings.effectiveMode(forced: forcedMode))
+        history.save(tasks)
+        demoProgress(t, session: key)
     }
 
-    func commandDone(_ c: WireCommand, _ out: ExecOutcome) {
-        guard let i = tasks.firstIndex(where: { $0.state == "active" }) else { return }
-        var s = Step(id: c.cmd_id, line: c.line, text: Step.words(for: c.line), status: out.ok ? .done : .failed, ok: out.ok, via: out.via)
-        if let w = confirmStarted.removeValue(forKey: c.cmd_id) { s.waitedMs = Date().timeIntervalSince(w) * 1000 }
-        if let j = tasks[i].steps.firstIndex(where: { $0.id == c.cmd_id }) { tasks[i].steps[j] = s } else { tasks[i].steps.append(s) }
+    func commandDone(_ c: WireCommand, _ out: ExecOutcome, session key: String) {
+        let waited = confirmStarted.removeValue(forKey: c.cmd_id).map { Date().timeIntervalSince($0) * 1000 }
+        tasks.commandDone(c, out, session: key, waitedMs: waited)
     }
 
-    func clock(_ c: ClockReport) {
-        for i in tasks.indices {
-            if let j = tasks[i].steps.firstIndex(where: { $0.id == c.cmd_id }) {
-                tasks[i].steps[j].see = c.obs
-                tasks[i].steps[j].send = c.net
-                tasks[i].steps[j].think = c.inf
-                tasks[i].steps[j].act = c.disp
-                tasks[i].steps[j].app = c.app
-                tasks[i].steps[j].check = c.fb
-                HistoryStore.save(tasks)
-                return
-            }
-        }
-    }
-}
-
-extension Step {
-    /// Plain words for a command line ("click 712 116" -> "Clicked").
-    static func words(for line: String) -> String {
-        guard let c = CommandParser.parse(line)?.command else { return line }
-        switch c {
-        case .type(let t): return "Typed \"\(t)\""
-        case .click: return "Clicked"
-        case .double: return "Double-clicked"
-        case .press(let k): return "Pressed \(k.joined(separator: "+"))"
-        case .scroll: return "Scrolled"
-        case .drag: return "Dragged"
-        case .move: return "Moved"
-        case .wait(let ms): return "Waited \(ms) ms"
-        case .say(let t): return "Said \"\(t)\""
-        case .done(let t): return t.isEmpty ? "Done" : t
-        case .inspect: return "Looked closer"
-        default: return line
-        }
-    }
-}
-
-enum HistoryStore {
-    static var url: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OpenSkydive")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("history.json")
-    }
-    static func load() -> [TaskRecord] {
-        guard let d = try? Data(contentsOf: url) else { return [] }
-        return (try? JSONDecoder().decode([TaskRecord].self, from: d)) ?? []
-    }
-    static func save(_ t: [TaskRecord]) {
-        if let d = try? JSONEncoder().encode(Array(t.prefix(200))) { try? d.write(to: url, options: .atomic) }
+    func clock(_ c: ClockReport, session key: String) {
+        tasks.clock(c, session: key)
+        history.save(tasks)
     }
 }
 

@@ -44,13 +44,7 @@ extension AppState {
 
     /// Nobody is left to finish them: they are stopped, not running.
     func stopUnfinishedTasks(_ why: String) {
-        var stopped = false
-        for i in tasks.indices where tasks[i].state == "active" || tasks[i].state == "queued" {
-            tasks[i].state = "stopped"
-            tasks[i].ended = Date()
-            tasks[i].notes.append(why)
-            stopped = true
-        }
-        if stopped { HistoryStore.save(tasks) }
+        tasks.stopUnfinished(why)
+        history.save(tasks)
     }
 }
