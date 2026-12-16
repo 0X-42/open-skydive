@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>OpenSkydive</string>
+	<key>CFBundleExecutable</key>
+	<string>OpenSkydive</string>
+	<key>CFBundleIdentifier</key>
+	<string>org.openskydive.app</string>
+	<key>CFBundleIconFile</key>
+	<string>OpenSkydive.icns</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>OpenSkydive</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.5.1</string>
+	<key>CFBundleVersion</key>
+	<string>12</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.productivity</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>OpenSkydive looks at your screen so it can see what you ask about and check its own work.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>OpenSkydive uses the microphone for voice commands and listens continuously while Live is on.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>OpenSkydive uses Apple Events to control apps on your Mac when you ask it to.</string>
+	<key>NSAccessibilityUsageDescription</key>
+	<string>OpenSkydive uses Accessibility to press buttons and type in apps for you, and to stop the moment you touch the mouse or keyboard.</string>
+	<key>NSHumanReadableCopyright</key>
+	<string>Copyright © 2026 OpenSkydive contributors. MIT License.</string>
+</dict>
+</plist>

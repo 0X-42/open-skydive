@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512" role="img" aria-labelledby="title">
+  <title id="title">OpenSkydive</title>
+  <style>@media (prefers-color-scheme: dark) { #pointer { fill: #eff8ff } }</style>
+  <defs>
+    <linearGradient id="sky" x1="65%" y1="0%" x2="35%" y2="100%">
+      <stop stop-color="#00e6ef"/>
+      <stop offset=".48" stop-color="#008eff"/>
+      <stop offset="1" stop-color="#2039f4"/>
+    </linearGradient>
+  </defs>
+  <path id="orbit" d="M65.05 89.21A42 42 0 1 1 89.21 65.05"
+        fill="none" stroke="url(#sky)" stroke-width="13.5" stroke-linecap="round"/>
+  <path id="pointer" fill="#082360" d="
+    M29.5 34.6C28.2 30.8 30.8 28.2 34.6 29.5
+    L68.6 41.6C72 42.8 71.9 47.2 68.4 48.2
+    L61.1 50.5Q58.8 51.2 60.7 53.1L82.3 74.7
+    A5.375 5.375 0 0 1 74.7 82.3L53.1 60.7Q51.2 58.8 50.5 61.1
+    L48.2 68.4C47.2 71.9 42.8 72 41.6 68.6Z"/>
+</svg>

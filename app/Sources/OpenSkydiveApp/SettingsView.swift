@@ -1,0 +1,244 @@
+import OpenSkydiveClient
+import OpenSkydiveCore
+import SwiftUI
+
+/// Settings: 700 x 520, sidebar + grouped forms.
+struct SettingsView: View {
+    enum Pane: String, CaseIterable, Identifiable {
+        case general = "General", voice = "Voice", models = "Models", safety = "Safety", shortcuts = "Shortcuts", privacy = "Privacy", about = "About"
+        var id: String { rawValue }
+        var icon: (String, Color) {
+            switch self {
+            case .general: return ("gearshape.fill", .gray)
+            case .voice: return ("mic.fill", P.canopy)
+            case .models: return ("cpu", P.sky)
+            case .safety: return ("shield.fill", P.hold)
+            case .shortcuts: return ("command", .gray)
+            case .privacy: return ("lock.fill", P.landed)
+            case .about: return ("info", .gray)
+            }
+        }
+    }
+
+    @ObservedObject var state: AppState
+    @State var pane: Pane? = .general
+    /// Turning risk confirmations off asks once more first (SettingsView+Safety.swift).
+    @State var confirmingOff = false
+
+    var body: some View {
+        NavigationSplitView {
+            List(Pane.allCases, selection: $pane) { p in
+                Label {
+                    Text(p.rawValue).font(T.body)
+                } icon: {
+                    Image(systemName: p.icon.0).font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                        .frame(width: 20, height: 20)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(p.icon.1.opacity(0.85)))
+                }
+                .tag(p)
+            }
+            .navigationSplitViewColumnWidth(170)
+        } detail: {
+            Group {
+                switch pane ?? .general {
+                case .general: general
+                case .models: models
+                case .safety: safety
+                case .privacy: privacy
+                case .shortcuts: shortcuts
+                case .voice: voice
+                case .about: about
+                }
+            }
+            .formStyle(.grouped)
+            .toggleStyle(CanopySwitch())
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Text((pane ?? .general).rawValue).font(T.title).foregroundStyle(P.ink)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 20).padding(.top, 14)
+            }
+        }
+        .tint(P.canopy)
+        .frame(width: 700, height: 520)
+    }
+
+    var general: some View {
+        Form {
+            Section(header: FormHeader("Behaviour")) {
+                LabeledContent("Input mode") {
+                    ModeSegments(mode: $state.settings.mode, driveAllowed: state.settings.driveConsent).frame(width: 250)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack {
+                        Text("Pointer speed")
+                        Spacer()
+                        Text("Careful").font(T.caption).foregroundStyle(P.ink3)
+                        Slider(value: $state.trust.speed, in: 0...1, step: PointerPace.standardSpeed).frame(width: 150)
+                            .accessibilityLabel("Pointer speed")
+                            .disabled(Theme.Motion.reduce)
+                        Text("Fast").font(T.caption).foregroundStyle(P.ink3)
+                    }
+                    Text(PointerPace.caption(reduceMotion: Theme.Motion.reduce))
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+                Toggle("Show the on-screen pointer", isOn: $state.settings.showBuddy)
+                Toggle("Follow my cursor when idle", isOn: $state.settings.followCursor)
+            }
+            safetySection
+            brainSection
+        }
+    }
+
+    var brainSection: some View {
+        Section(header: FormHeader("Brain")) {
+            LabeledContent("Brain") {
+                HStack(spacing: 8) {
+                    statusDot
+                    TextField("", text: $state.settings.brainURL).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 230)
+                        .onSubmit { state.brainAddressSubmitted() }
+                    if case .unreachable = state.status { Button("Retry") { state.connect() } }
+                }
+            }
+            if let note = state.brainNote {
+                Text(note).font(T.callout).foregroundStyle(P.ink2).textSelection(.enabled)
+            }
+            Toggle(isOn: $state.settings.autoStartBrain) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Start the brain automatically")
+                    Text("When nothing answers at a local brain URL, OpenSkydive starts one with your model and keys.")
+                        .font(T.callout).foregroundStyle(P.ink2)
+                }
+            }
+            LabeledContent("Provider and model") {
+                HStack {
+                    Picker("", selection: Binding(get: { state.settings.provider }, set: { name in
+                        state.settings.choose(provider: name)
+                        state.brainSettingsChanged()
+                    })) {
+                        ForEach(BrainLaunch.providers, id: \.name) { Text($0.name).tag($0.name) }
+                    }.labelsHidden().frame(width: 110)
+                    TextField("", text: $state.settings.model).font(T.mono).textFieldStyle(.roundedBorder).frame(width: 130)
+                        .onSubmit { state.brainSettingsChanged() }
+                }
+            }
+        }
+    }
+
+    var statusDot: some View {
+        let (text, color): (String, Color) = {
+            switch state.status {
+            case .connected: return ("Connected", P.landed)
+            case .connecting: return ("Connecting", P.hold)
+            case .unreachable: return ("Not reachable", P.cutaway)
+            case .off: return ("Not connected", P.ink3)
+            }
+        }()
+        return HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 6, height: 6)
+            Text(text).font(T.caption).foregroundStyle(P.ink2)
+        }
+    }
+
+    @State var keyDraft = ""
+    @State var keyAccount = "OPENAI_API_KEY"
+    @State var keySaved = false
+    @State var replacing = false
+    @State var saveFailed = false
+
+    var models: some View {
+        Form {
+            brainSection
+            Section(header: FormHeader("API keys")) {
+                Picker("Key", selection: $keyAccount) {
+                    ForEach(BrainLaunch.keyAccounts, id: \.self) { Text($0).font(T.mono) }
+                }
+                .onChange(of: keyAccount) { _, _ in
+                    replacing = false
+                    saveFailed = false
+                    keyDraft = ""
+                }
+                if state.keys.has(account: keyAccount) && !replacing {
+                    LabeledContent("Saved in Keychain") {
+                        Button("Replace") { replacing = true }
+                    }
+                } else {
+                    HStack {
+                        SecureField("Paste the key", text: $keyDraft)
+                        Button("Save") {
+                            let saved = state.keys.save(keyDraft, account: keyAccount)
+                            saveFailed = saved == .failed
+                            guard saved == .saved else { return }
+                            replacing = false
+                            keyDraft = ""
+                            keySaved.toggle()
+                            state.brainSettingsChanged()
+                        }.disabled(!state.keys.canSave(keyDraft))
+                    }
+                }
+                if saveFailed { Text("Could not save to Keychain. Try again.").foregroundStyle(.red) }
+                Text("Keys stay in your login Keychain. OpenSkydive hands them to the brain it starts on this Mac; they are never written to files. A brain you start yourself reads environment variables.")
+                    .font(T.callout).foregroundStyle(P.ink2)
+            }
+            .id(keySaved)
+        }
+    }
+
+    var safety: some View { Form { safetySection } }
+
+    var privacy: some View {
+        Form {
+            Section(header: FormHeader("What the model sees")) {
+                Toggle("Let the model see OpenSkydive", isOn: $state.settings.letModelSeeOpenSkydive)
+                Text("Turn off to hide the pointer, status labels and menu panel from capture.").font(T.callout).foregroundStyle(P.ink2)
+            }
+            Section(header: FormHeader("Permissions")) {
+                permissionRow("Screen Recording", CGPreflightScreenCaptureAccess(), "Privacy_ScreenCapture")
+                permissionRow("Accessibility", AXIsProcessTrusted(), "Privacy_Accessibility")
+                permissionRow("Microphone", MicStreamer.permission == .authorized, "Privacy_Microphone")
+            }
+        }
+    }
+
+    func permissionRow(_ name: String, _ ok: Bool, _ pane: String) -> some View {
+        LabeledContent(name) {
+            HStack {
+                Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok ? P.landed : P.ink3)
+                Button("Open") { PermissionsModel.open(pane) }
+            }
+        }
+    }
+
+    var shortcuts: some View {
+        Form {
+            Section(header: FormHeader("Keys")) {
+                LabeledContent("Push to talk") { Keycap(text: "⌃Space") }
+                LabeledContent("Stop everything") { Keycap(text: "Esc Esc") }
+                LabeledContent("Confirm / cancel") { HStack { Keycap(text: "Return"); Keycap(text: "Esc") } }
+            }
+        }
+    }
+
+    var voice: some View {
+        Form {
+            Section(header: FormHeader("Voice")) {
+                LabeledContent("Microphone") { Text("System default").foregroundStyle(P.ink2) }
+                LabeledContent("Format") { Text("24 kHz mono, 40 ms chunks").font(T.mono).foregroundStyle(P.ink2) }
+                Text("Use the mic button or hold Control + Space to talk. Live keeps the mic on. Voice transcription uses OpenAI by default.").font(T.callout).foregroundStyle(P.ink2)
+            }
+        }
+    }
+
+    var about: some View {
+        Form {
+            Section {
+                HStack(spacing: 12) {
+                    AppMark(size: 44)
+                    VStack(alignment: .leading) {
+                        Text("OpenSkydive").font(T.title)
+                        Text("Version \(OpenSkydive.version). Open source, model-agnostic.").font(T.callout).foregroundStyle(P.ink2)
+                    }
+                }
+            }
+        }
+    }
+}
